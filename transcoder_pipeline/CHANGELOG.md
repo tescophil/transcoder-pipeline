@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.14.0
+
+- New **Subtitles** tab in Settings: after a file has been transcoded and verified, and the app has told Jellyfin about it, the app can ask the Whisper Subs plugin in Jellyfin (version 4.18.0.127 or newer) to generate subtitles for it. It uses the Jellyfin address, API key and path prefixes from the Jellyfin tab.
+- Options: how long the plugin waits for Jellyfin to add the file (default 30 minutes) and whether to replace existing subtitles (off by default). A Test connection button checks the API key and that the plugin is installed.
+- Each request is reported in the console. A failed request never affects the transcode.
+- The Help window has a new Subtitles tab.
+
 ## 2.13.0
 
 - The Help window is now organised in tabs: Scanning, Queue, Space saving, Jellyfin, Webhook and Sonarr & Radarr.

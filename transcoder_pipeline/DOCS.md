@@ -135,6 +135,18 @@ estimates the final size and, if the saving would be smaller than your limit, ma
 **Skipped** and leaves it as it is. The estimate is approximate (in testing it was within a few
 percent) and adds roughly a minute per file. `0` switches the test off. It only applies to MP4 files; all other file types are always transcoded.
 
+## 8. Automatic subtitles with Whisper Subs (optional)
+
+If you use the [Whisper Subs plugin](https://github.com/tescophil/whisper-subs) in Jellyfin (version 4.18.0.127 or newer), open **Settings >
+Subtitles** and tick *Automatically request subtitles after a file has been transcoded*. After each
+verified transcode, and after the app has told Jellyfin about the file, the app asks the plugin to
+generate subtitles for it. It uses the Jellyfin address and API key from the Jellyfin tab. Use
+**Test connection** to check the key and that the plugin is installed.
+
+- If Jellyfin has not added the file yet, the plugin keeps checking for the number of minutes you set (30 by default).
+- Titles that already have subtitles are left alone unless you tick *Replace existing subtitles*.
+- Each request is shown in the console; the plugin's own Log tab shows what it did with it.
+
 ## Good to know
 
 - **CPU load:** transcoding runs on the Home Assistant machine. The app runs at a lowered priority

@@ -25,9 +25,16 @@ The dashboard in the dark theme, and in the light theme (Settings can also make 
 - Ten codec presets, MP4 compliance checks against your current settings
 - Optional skip of MP4 files that would not shrink enough (estimated from sample clips)
 - Jellyfin per-file rescans, Sonarr/Radarr webhook intake and rescans after transcoding
+- Optional automatic subtitles: after each transcode the app asks the [Whisper Subs](https://github.com/tescophil/whisper-subs) plugin in Jellyfin to generate them
 - Originals are only replaced after the new file has been verified with ffprobe
 
 See [DOCS.md](transcoder_pipeline/DOCS.md) for setup and [CHANGELOG.md](transcoder_pipeline/CHANGELOG.md) for versions.
+
+## Subtitles with Whisper Subs (optional)
+
+The app can request subtitles for every file it transcodes from the **Whisper Subs** plugin for Jellyfin: [github.com/tescophil/whisper-subs](https://github.com/tescophil/whisper-subs). Install the plugin in Jellyfin first (version 4.18.0.127 or newer, which adds the request the app uses), then in the app open **Settings > Subtitles** and tick *Automatically request subtitles after a file has been transcoded*.
+
+After a file has been transcoded and verified, and the app has told Jellyfin about it, the app sends the plugin the file's path. It uses the Jellyfin address and API key you already entered on the Jellyfin tab. See [DOCS.md](transcoder_pipeline/DOCS.md) for the options.
 
 ## Licence
 

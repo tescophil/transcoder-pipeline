@@ -1,6 +1,6 @@
 name: "Transcoder Pipeline"
-description: "Scan your media library and transcode MKV, AVI and other videos to MP4 with FFmpeg. Uses Intel Quick Sync hardware encoding. Includes a Sonarr/Radarr webhook and Jellyfin rescan."
-version: "2.13.0"
+description: "Scan your media library and transcode MKV, AVI and other videos to MP4 with FFmpeg. Uses Intel Quick Sync hardware encoding. Includes a Sonarr/Radarr webhook, Jellyfin rescans, Sonarr/Radarr rescans and optional automatic subtitles via the Whisper Subs plugin."
+version: "2.14.0"
 slug: "transcoder_pipeline"
 init: false
 arch:

@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from flask import Flask, jsonify, request, render_template_string
 
@@ -64,6 +65,10 @@ CONFIG = {
     "jellyfin_path_from": "",
     "jellyfin_path_to": "",
     # Ask Radarr / Sonarr to rescan the movie / series after a file has been transcoded
+    # Ask the Whisper Subs plugin in Jellyfin to generate subtitles for each transcoded file
+    "whisper_enabled": False,
+    "whisper_force": False,
+    "whisper_wait_minutes": 30,
     "radarr_enabled": False,
     "radarr_url": "",
     "radarr_api_key": "",
@@ -294,7 +299,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <i class="fa-solid fa-video text-xl"></i>
             </div>
             <div>
-                <h1 class="text-lg sm:text-xl font-bold tracking-wide">Transcoder Pipeline <span class="text-xs bg-indigo-900 text-indigo-200 px-2 py-0.5 rounded-full ml-1">v2.13</span></h1>
+                <h1 class="text-lg sm:text-xl font-bold tracking-wide">Transcoder Pipeline <span class="text-xs bg-indigo-900 text-indigo-200 px-2 py-0.5 rounded-full ml-1">v2.14</span></h1>
                 <p class="text-xs text-slate-400 truncate hidden sm:block">Debian Media Library Transcoder</p>
             </div>
         </div>
@@ -456,6 +461,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                     <button type="button" role="tab" id="tab-general" data-tab="general" aria-controls="settings-panel-general" aria-selected="false" tabindex="-1" onclick="showSettingsTab('general')" class="settings-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-sliders"></i><span>General</span><span id="tab-dot-general" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400" title="Enabled"></span></button>
                     <button type="button" role="tab" id="tab-transcoding" data-tab="transcoding" aria-controls="settings-panel-transcoding" aria-selected="false" tabindex="-1" onclick="showSettingsTab('transcoding')" class="settings-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-film"></i><span>Transcoding</span><span id="tab-dot-transcoding" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400" title="Enabled"></span></button>
                     <button type="button" role="tab" id="tab-jellyfin" data-tab="jellyfin" aria-controls="settings-panel-jellyfin" aria-selected="false" tabindex="-1" onclick="showSettingsTab('jellyfin')" class="settings-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-circle-play"></i><span>Jellyfin</span><span id="tab-dot-jellyfin" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400" title="Enabled"></span></button>
+                    <button type="button" role="tab" id="tab-subtitles" data-tab="subtitles" aria-controls="settings-panel-subtitles" aria-selected="false" tabindex="-1" onclick="showSettingsTab('subtitles')" class="settings-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-closed-captioning"></i><span>Subtitles</span><span id="tab-dot-subtitles" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400" title="Enabled"></span></button>
                     <button type="button" role="tab" id="tab-arr" data-tab="arr" aria-controls="settings-panel-arr" aria-selected="false" tabindex="-1" onclick="showSettingsTab('arr')" class="settings-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-tower-broadcast"></i><span>Sonarr &amp; Radarr</span><span id="tab-dot-arr" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400" title="Enabled"></span></button>
                 </div>
             </div>
@@ -566,6 +572,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                         </div>
                         <p class="text-[11px] text-slate-500">Create an API key in Jellyfin under Dashboard &gt; API Keys. Only fill in the path prefixes if Jellyfin sees your media at a different path than this app does.</p>
                     </div>
+                </div>
+                <div id="settings-panel-subtitles" role="tabpanel" aria-labelledby="tab-subtitles" class="settings-panel hidden space-y-4">
+                    <label class="flex items-center space-x-2 cursor-pointer select-none">
+                        <input type="checkbox" id="cfg-whisper-enabled" onchange="updateTabIndicators()" class="rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0 focus:ring-offset-0 w-4 h-4 cursor-pointer" />
+                        <span class="text-xs text-slate-300 font-medium">Automatically request subtitles after a file has been transcoded</span>
+                    </label>
+                    <p class="text-[11px] text-slate-500">Uses the <strong>Whisper Subs</strong> plugin in Jellyfin (version 4.18.0.127 or newer). Once a file has been transcoded and verified and the app has told Jellyfin about it, the app asks the plugin to generate subtitles for that file. It uses the Jellyfin address, API key and path prefixes from the <strong>Jellyfin</strong> tab. Each request is reported in the console, and in the plugin's own Log tab.</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs text-slate-300 font-medium mb-1">Wait for Jellyfin to add the file (minutes)</label>
+                            <input type="number" id="cfg-whisper-wait" min="1" max="1440" step="1" placeholder="30" class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm font-mono text-indigo-300" />
+                            <p class="text-[11px] text-slate-500 mt-1">If Jellyfin has not added the file yet, the plugin checks again every 30 seconds for up to this long, then queues it anyway.</p>
+                        </div>
+                    </div>
+                    <label class="flex items-start space-x-2 cursor-pointer select-none">
+                        <input type="checkbox" id="cfg-whisper-force" class="mt-0.5 rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0 focus:ring-offset-0 w-4 h-4 cursor-pointer" />
+                        <span class="text-xs text-slate-300 font-medium">Replace existing subtitles<span class="block text-[11px] text-slate-500 font-normal">Off by default: titles that already have subtitles (for example an English .srt downloaded by OpenSubtitles) are left alone.</span></span>
+                    </label>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" id="btn-test-subtitles" onclick="testSubtitles()" class="px-3 py-2 rounded text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 disabled:opacity-40"><i class="fa-solid fa-plug mr-1"></i>Test connection</button>
+                        <span id="subtitles-test-msg" class="text-[11px] text-slate-500 break-words min-w-0" role="status"></span>
+                    </div>
+                    <p class="text-[11px] text-slate-500">The test checks that Jellyfin accepts the API key and that the Whisper Subs plugin is installed. It does not generate anything.</p>
                 </div>
                 <div id="settings-panel-arr" role="tabpanel" aria-labelledby="tab-arr" class="settings-panel hidden space-y-6">
                     <div class="space-y-3">
@@ -679,6 +708,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                     <button type="button" role="tab" id="help-tab-queue" aria-controls="help-panel-queue" aria-selected="false" tabindex="-1" onclick="showHelpTab('queue')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-list-check"></i><span>Queue</span></button>
                     <button type="button" role="tab" id="help-tab-savings" aria-controls="help-panel-savings" aria-selected="false" tabindex="-1" onclick="showHelpTab('savings')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-scale-balanced"></i><span>Space saving</span></button>
                     <button type="button" role="tab" id="help-tab-jellyfin" aria-controls="help-panel-jellyfin" aria-selected="false" tabindex="-1" onclick="showHelpTab('jellyfin')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-circle-play"></i><span>Jellyfin</span></button>
+                    <button type="button" role="tab" id="help-tab-subtitles" aria-controls="help-panel-subtitles" aria-selected="false" tabindex="-1" onclick="showHelpTab('subtitles')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-closed-captioning"></i><span>Subtitles</span></button>
                     <button type="button" role="tab" id="help-tab-webhook" aria-controls="help-panel-webhook" aria-selected="false" tabindex="-1" onclick="showHelpTab('webhook')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-plug"></i><span>Webhook</span></button>
                     <button type="button" role="tab" id="help-tab-rescan" aria-controls="help-panel-rescan" aria-selected="false" tabindex="-1" onclick="showHelpTab('rescan')" class="help-tab -mb-px px-3 py-3 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 whitespace-nowrap transition"><i class="fa-solid fa-rotate"></i><span>Sonarr &amp; Radarr</span></button>
                 </div>
@@ -737,6 +767,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                         <li>If Jellyfin sees your media at a different path than this app does, fill in the two <strong>path prefixes</strong> so the app can translate the path.</li>
                         <li>Jellyfin is told about the new MP4, and about the deleted original when an MKV or similar was replaced.</li>
                     </ul>
+                </div>
+                <div id="help-panel-subtitles" role="tabpanel" aria-labelledby="help-tab-subtitles" class="help-panel hidden space-y-4 text-sm text-slate-300">
+                    <h4 class="font-semibold text-slate-100">Automatic subtitles (Whisper Subs)</h4>
+                    <p class="text-xs text-slate-400">If you use the <strong>Whisper Subs</strong> plugin in Jellyfin (version 4.18.0.127 or newer), the app can ask it to generate subtitles for each file as soon as it has been transcoded. Switch it on under <strong>Settings &gt; Subtitles</strong>.</p>
+                    <h5 class="text-xs font-semibold text-slate-200 pt-1">What happens</h5>
+                    <ul class="text-xs text-slate-400 space-y-1.5 list-disc pl-4">
+                        <li>After a file has been transcoded and verified, and the app has told Jellyfin about it, the app sends the plugin the file's path.</li>
+                        <li>It uses the Jellyfin address and API key from the <strong>Jellyfin</strong> tab (no separate key is needed), and the Jellyfin path prefixes if you set them. The plugin also copes with different mount points by matching the end of the path, as long as the file name and the folder above it agree.</li>
+                        <li>You can send the request straight away: if Jellyfin has not added the file yet, the plugin checks again every 30 seconds for up to the <strong>wait</strong> time you set (30 minutes by default), then queues it.</li>
+                        <li>Titles that already have subtitles are left alone. Tick <strong>Replace existing subtitles</strong> to regenerate them instead.</li>
+                        <li>Each request is reported in the console (sent, or rejected with the reason). The plugin's own Log tab in Jellyfin shows what it did with it.</li>
+                    </ul>
+                    <h5 class="text-xs font-semibold text-slate-200 pt-1">Setting it up</h5>
+                    <ul class="text-xs text-slate-400 space-y-1.5 list-disc pl-4">
+                        <li>Enter the Jellyfin address and an API key on the <strong>Jellyfin</strong> tab (Jellyfin Dashboard &gt; API Keys).</li>
+                        <li>On the <strong>Subtitles</strong> tab press <strong>Test connection</strong>. It checks that the key works and that the plugin is installed, without generating anything.</li>
+                        <li>Tick <strong>Automatically request subtitles&hellip;</strong> and <strong>Save Settings</strong>.</li>
+                    </ul>
+                    <p class="text-xs text-slate-400">Subtitle requests are only sent for files this app has just transcoded successfully. Files that were skipped or failed are not requested. A problem with the request never affects the transcode.</p>
                 </div>
                 <div id="help-panel-webhook" role="tabpanel" aria-labelledby="help-tab-webhook" class="help-panel hidden space-y-4 text-sm text-slate-300">
                     <h4 class="font-semibold text-slate-100">Sonarr / Radarr webhook</h4>
@@ -1026,7 +1075,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 
         // ---- Help tabs ----
-        const HELP_TABS = ['scanning', 'queue', 'savings', 'jellyfin', 'webhook', 'rescan'];
+        const HELP_TABS = ['scanning', 'queue', 'savings', 'jellyfin', 'subtitles', 'webhook', 'rescan'];
         let currentHelpTab = 'scanning';
         function showHelpTab(name, focus) {
             if (!HELP_TABS.includes(name)) name = 'scanning';
@@ -1173,7 +1222,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         });
 
         // ---- Settings tabs ----
-        const SETTINGS_TABS = ['general', 'transcoding', 'jellyfin', 'arr'];
+        const SETTINGS_TABS = ['general', 'transcoding', 'jellyfin', 'subtitles', 'arr'];
         let currentSettingsTab = 'general';
         function showSettingsTab(name, focus) {
             if (!SETTINGS_TABS.includes(name)) name = 'general';
@@ -1207,9 +1256,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         function updateTabIndicators() {
             const on = {
                 jellyfin: document.getElementById('cfg-jf-enabled').checked,
+                subtitles: document.getElementById('cfg-whisper-enabled').checked,
                 arr: document.getElementById('cfg-radarr-enabled').checked || document.getElementById('cfg-sonarr-enabled').checked || !!document.getElementById('cfg-wh-token').value.trim()
             };
             Object.keys(on).forEach(k => document.getElementById('tab-dot-' + k).classList.toggle('hidden', !on[k]));
+        }
+        function setSubtitlesTestMsg(text, neutral, ok) {
+            const el = document.getElementById('subtitles-test-msg');
+            el.textContent = text;
+            el.className = 'text-[11px] break-words min-w-0 ' + (neutral ? 'text-slate-500' : (ok ? 'text-emerald-400' : 'text-rose-400'));
+        }
+        async function testSubtitles() {
+            const btn = document.getElementById('btn-test-subtitles');
+            btn.disabled = true; setSubtitlesTestMsg('Testing\u2026', true);
+            try {
+                const res = await fetch('api/subtitles/test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: document.getElementById('cfg-jf-url').value.trim(), api_key: document.getElementById('cfg-jf-key').value.trim() }) });
+                const data = await res.json();
+                setSubtitlesTestMsg(data.message || 'No reply.', false, !!data.ok);
+            } catch (e) { setSubtitlesTestMsg('Could not reach the app.', false, false); }
+            btn.disabled = false;
         }
         function setArrTestMsg(svc, text, neutral, ok) {
             const el = document.getElementById('arr-test-' + svc);
@@ -1251,6 +1317,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             document.getElementById('cfg-jf-key').value = cfg.jellyfin_api_key || '';
             document.getElementById('cfg-jf-path-from').value = cfg.jellyfin_path_from || '';
             document.getElementById('cfg-jf-path-to').value = cfg.jellyfin_path_to || '';
+            document.getElementById('cfg-whisper-enabled').checked = !!cfg.whisper_enabled;
+            document.getElementById('cfg-whisper-force').checked = !!cfg.whisper_force;
+            document.getElementById('cfg-whisper-wait').value = cfg.whisper_wait_minutes || 30;
+            setSubtitlesTestMsg('', true);
             ['radarr', 'sonarr'].forEach(svc => {
                 document.getElementById(`cfg-${svc}-enabled`).checked = !!cfg[`${svc}_enabled`];
                 document.getElementById(`cfg-${svc}-url`).value = cfg[`${svc}_url`] || '';
@@ -1315,6 +1385,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 jellyfin_api_key: document.getElementById('cfg-jf-key').value.trim(),
                 jellyfin_path_from: document.getElementById('cfg-jf-path-from').value.trim(),
                 jellyfin_path_to: document.getElementById('cfg-jf-path-to').value.trim(),
+                whisper_enabled: document.getElementById('cfg-whisper-enabled').checked,
+                whisper_force: document.getElementById('cfg-whisper-force').checked,
+                whisper_wait_minutes: parseInt(document.getElementById('cfg-whisper-wait').value, 10) || 30,
                 radarr_enabled: document.getElementById('cfg-radarr-enabled').checked,
                 radarr_url: document.getElementById('cfg-radarr-url').value.trim(),
                 radarr_api_key: document.getElementById('cfg-radarr-key').value.trim(),
@@ -1529,6 +1602,92 @@ def notify_jellyfin(updates):
         add_log(f"Jellyfin: request rejected (HTTP {e.code}) for {names}. Check the URL and API key.", level='error')
     except Exception as e:
         add_log(f"Jellyfin: could not reach server for {html.escape(names)}: {html.escape(str(e))}", level='error')
+
+
+WHISPER_MIN_VERSION = (4, 18, 0, 127)   # first Whisper Subs release with the GenerateByPath request
+
+
+def _jellyfin_headers(api_key):
+    return {"Authorization": f'MediaBrowser Token="{api_key}"', "X-Emby-Token": api_key}
+
+
+def request_subtitles(paths):
+    """Ask the Whisper Subs plugin in Jellyfin to generate subtitles for freshly transcoded files.
+    Uses the Jellyfin address and API key from the Jellyfin settings. Never raises."""
+    paths = [p for p in (paths or []) if p]
+    if not paths or not CONFIG.get("whisper_enabled"):
+        return
+    base_url = (CONFIG.get("jellyfin_url") or "").strip().rstrip('/')
+    api_key = (CONFIG.get("jellyfin_api_key") or "").strip()
+    if not base_url.lower().startswith(('http://', 'https://')) or not api_key:
+        add_log("Whisper Subs: subtitle requests are enabled but the Jellyfin URL or API key is missing. Skipped.", level='warning')
+        return
+    try:
+        wait = min(1440, max(1, int(float(CONFIG.get("whisper_wait_minutes") or 30))))
+    except (TypeError, ValueError):
+        wait = 30
+    for path in paths:
+        name = html.escape(os.path.basename(path))
+        params = {"path": map_jellyfin_path(path), "waitMinutes": wait}
+        if CONFIG.get("whisper_force"):
+            params["force"] = "true"
+        req = urllib.request.Request(
+            f"{base_url}/Plugins/WhisperSubs/GenerateByPath?" + urllib.parse.urlencode(params),
+            data=b"", headers=_jellyfin_headers(api_key), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10):
+                pass
+            add_log(f"Whisper Subs: subtitle request sent for {name}", level='success')
+        except urllib.error.HTTPError as e:
+            try:
+                detail = e.read().decode('utf-8', errors='replace').strip()[:200]
+            except Exception:
+                detail = ''
+            if e.code == 404:
+                hint = "Is the Whisper Subs plugin installed and version 4.18.0.127 or newer?"
+            elif e.code in (401, 403):
+                hint = "Check the Jellyfin API key."
+            else:
+                hint = html.escape(detail)
+            add_log(f"Whisper Subs: request for {name} was rejected (HTTP {e.code}). {hint}", level='error')
+        except Exception as e:
+            add_log(f"Whisper Subs: could not reach Jellyfin for {name}: {html.escape(str(e))}", level='error')
+
+
+def _version_tuple(text):
+    try:
+        return tuple(int(x) for x in str(text).strip().split('.')[:4])
+    except ValueError:
+        return None
+
+
+@app.route('/api/subtitles/test', methods=['POST'])
+def subtitles_test():
+    """Check that Jellyfin is reachable with the API key and that the Whisper Subs plugin is installed."""
+    data = request.get_json(silent=True) or {}
+    base = (data.get('url') or CONFIG.get('jellyfin_url') or '').strip().rstrip('/')
+    key = (data.get('api_key') or CONFIG.get('jellyfin_api_key') or '').strip()
+    if not base.lower().startswith(('http://', 'https://')) or not key:
+        return jsonify({"ok": False, "message": "Fill in the Jellyfin address and API key on the Jellyfin tab first."})
+    req = urllib.request.Request(base + "/Plugins", headers={**_jellyfin_headers(key), "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            plugins = json.loads(resp.read().decode('utf-8', errors='replace') or '[]')
+    except urllib.error.HTTPError as e:
+        why = "the API key was rejected" if e.code in (401, 403) else f"HTTP {e.code}"
+        return jsonify({"ok": False, "message": f"Could not read Jellyfin's plugin list ({why})."})
+    except Exception as e:
+        return jsonify({"ok": False, "message": f"Could not connect to Jellyfin: {e}."})
+    found = [p for p in plugins if isinstance(p, dict) and 'whisper' in str(p.get('Name', '')).lower()]
+    if not found:
+        return jsonify({"ok": False, "message": "Connected to Jellyfin, but no Whisper plugin was listed. Is Whisper Subs installed (and Jellyfin restarted afterwards)?"})
+    plugin = found[0]
+    version = str(plugin.get('Version', '')).strip()
+    have = _version_tuple(version)
+    label = f"{plugin.get('Name', 'Whisper Subs')} {version}".strip()
+    if have is not None and have < WHISPER_MIN_VERSION:
+        return jsonify({"ok": False, "message": f"Found {label}, but subtitle requests need version {'.'.join(map(str, WHISPER_MIN_VERSION))} or newer."})
+    return jsonify({"ok": True, "message": f"Connected to Jellyfin. Found {label}."})
 
 
 ARR_SERVICES = {
@@ -1900,6 +2059,12 @@ def handle_config():
             CONFIG["min_savings_percent"] = min(95.0, max(0.0, float(CONFIG.get("min_savings_percent") or 0)))
         except (TypeError, ValueError):
             CONFIG["min_savings_percent"] = 0
+        try:
+            CONFIG["whisper_wait_minutes"] = min(1440, max(1, int(float(CONFIG.get("whisper_wait_minutes") or 30))))
+        except (TypeError, ValueError):
+            CONFIG["whisper_wait_minutes"] = 30
+        CONFIG["whisper_enabled"] = bool(CONFIG.get("whisper_enabled"))
+        CONFIG["whisper_force"] = bool(CONFIG.get("whisper_force"))
         saved = save_config()
         return jsonify({"status": "success", "config": CONFIG, "persisted": saved})
     return jsonify(CONFIG)
@@ -1948,6 +2113,9 @@ def reset_config():
         "jellyfin_api_key": CONFIG.get("jellyfin_api_key", ""),
         "jellyfin_path_from": CONFIG.get("jellyfin_path_from", ""),
         "jellyfin_path_to": CONFIG.get("jellyfin_path_to", ""),
+        "whisper_enabled": CONFIG.get("whisper_enabled", False),
+        "whisper_force": CONFIG.get("whisper_force", False),
+        "whisper_wait_minutes": CONFIG.get("whisper_wait_minutes", 30),
         "radarr_enabled": CONFIG.get("radarr_enabled", False),
         "radarr_url": CONFIG.get("radarr_url", ""),
         "radarr_api_key": CONFIG.get("radarr_api_key", ""),
@@ -2760,6 +2928,7 @@ def worker_thread():
                         add_log(f"Complete: Verified {job['filename']}, but failed file replacement/removal: {str(e)}", level='warning')
 
                     notify_jellyfin(jf_updates)
+                    request_subtitles(arr_paths)
                     notify_arr(arr_paths)
                 else:
                     job['status'] = 'Failed'
