@@ -38,7 +38,12 @@ QUEUE_LOCK = threading.Lock()
 AUTO_START_PAUSED = False  # set when the user stops the queue; cleared again by Start Queue
 
 # Supported video extensions for recursive search (max depth 10)
-VIDEO_EXTENSIONS = ('.mkv', '.avi', '.m4v', '.divx', '.mov', '.wmv', '.flv', '.webm', '.mpeg', '.mpg', '.mp4')
+VIDEO_EXTENSIONS = ('.mkv', '.avi', '.m4v', '.divx', '.mov', '.wmv', '.flv', '.webm', '.mpeg', '.mpg', '.ts', '.mp4')
+
+# A .ts (MPEG transport stream) is what Jellyfin Live TV recordings are written as. A scan skips one that
+# was modified this recently, because the recording is probably still being written, and the source is
+# deleted after a successful transcode.
+TS_RECENT_SECONDS = 120
 
 
 # Default FFmpeg settings with your exact requested defaults
@@ -299,7 +304,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <i class="fa-solid fa-video text-xl"></i>
             </div>
             <div>
-                <h1 class="text-lg sm:text-xl font-bold tracking-wide">Transcoder Pipeline <span class="text-xs bg-indigo-900 text-indigo-200 px-2 py-0.5 rounded-full ml-1">v2.14</span></h1>
+                <h1 class="text-lg sm:text-xl font-bold tracking-wide">Transcoder Pipeline <span class="text-xs bg-indigo-900 text-indigo-200 px-2 py-0.5 rounded-full ml-1">v2.15</span></h1>
                 <p class="text-xs text-slate-400 truncate hidden sm:block">Debian Media Library Transcoder</p>
             </div>
         </div>
@@ -572,6 +577,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                         </div>
                         <p class="text-[11px] text-slate-500">Create an API key in Jellyfin under Dashboard &gt; API Keys. Only fill in the path prefixes if Jellyfin sees your media at a different path than this app does.</p>
                     </div>
+                    <div class="space-y-3 pt-4 mt-4 border-t border-slate-800">
+                        <h4 class="text-xs text-slate-200 font-semibold">Jellyfin Live TV recordings (add finished recordings to the queue)</h4>
+                        <p class="text-[11px] text-slate-500">Jellyfin can run a script each time a recording finishes. The script below tells this app to queue the recording (a <code>.ts</code> file). It is converted to MP4 like any other file, Jellyfin is told about the new file, and subtitles are requested if that is switched on. It uses the webhook token from the <strong>Sonarr &amp; Radarr</strong> tab.</p>
+                        <div>
+                            <label class="block text-xs text-slate-300 font-medium mb-1">Recording webhook URL</label>
+                            <input type="text" id="cfg-rec-url" readonly onclick="this.select()" class="w-full bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs font-mono text-slate-400" />
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <label class="block text-xs text-slate-300 font-medium">Script for Jellyfin</label>
+                                <button type="button" id="btn-copy-rec-script" onclick="copyRecordingScript()" class="px-3 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"><i class="fa-regular fa-copy mr-1"></i>Copy</button>
+                            </div>
+                            <textarea id="cfg-rec-script" rows="12" readonly onclick="this.select()" spellcheck="false" wrap="off" class="w-full bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs font-mono text-slate-400 whitespace-pre overflow-x-auto"></textarea>
+                        </div>
+                        <ol class="text-[11px] text-slate-500 space-y-1 list-decimal pl-4">
+                            <li>On the <strong>Sonarr &amp; Radarr</strong> tab, press <strong>Generate</strong> if there is no webhook token yet, then <strong>Save Settings</strong>.</li>
+                            <li>Save the script as a file on the machine that runs Jellyfin (inside Jellyfin's own folders if it runs in Docker) and make it executable: <code>chmod +x queue-recording.sh</code>.</li>
+                            <li>In Jellyfin go to <strong>Dashboard &gt; Live TV &gt; Recording Post Processing</strong>. Set <strong>Post-processing application</strong> to that file and leave the arguments as <code>"{path}"</code>.</li>
+                            <li>Jellyfin sends the path as it sees it. If that differs from this app's path, fill in the path prefixes above (or add a path mapping on the <strong>Sonarr &amp; Radarr</strong> tab).</li>
+                        </ol>
+                    </div>
                 </div>
                 <div id="settings-panel-subtitles" role="tabpanel" aria-labelledby="tab-subtitles" class="settings-panel hidden space-y-4">
                     <label class="flex items-center space-x-2 cursor-pointer select-none">
@@ -801,6 +827,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                         <li>Each imported file is added to the end of the queue, and the queue starts by itself if it is not already running. If you stopped the queue manually, it will not auto-start until you press Start Queue again.</li>
                         <li>Files that are already in the queue, not supported video files, or already compliant MP4s are skipped, and the console says why.</li>
                         <li><strong>Path mappings</strong> translate the paths Sonarr/Radarr report into the paths this app sees (one per line, for example <code class="text-indigo-300">/tv =&gt; /media/nas/tv</code>).</li>
+                    </ul>
+                    <h4 class="font-semibold text-slate-100 pt-2">Jellyfin Live TV recordings</h4>
+                    <p class="text-xs text-slate-400">Jellyfin can run a script when a recording finishes, and the script queues the recording here. Recordings are <code class="text-indigo-300">.ts</code> files; each is converted to MP4, the original is removed once the MP4 is verified, Jellyfin is told about the change, and subtitles are requested if that option is on. Sonarr and Radarr are not asked to rescan recordings.</p>
+                    <ul class="text-xs text-slate-400 space-y-1.5 list-disc pl-4">
+                        <li>On the <strong>Jellyfin</strong> tab in Settings, copy the script from <strong>Jellyfin Live TV recordings</strong> and follow the steps under it. It uses the webhook token from the Sonarr &amp; Radarr tab.</li>
+                        <li>Jellyfin does not show a script's output in its own logs, so the script writes to <code class="text-indigo-300">transcoder-recording-hook.log</code> in the temporary folder of the machine running Jellyfin. Each queued recording also appears in this app's console.</li>
+                        <li>The path Jellyfin sends is first translated using the <strong>Jellyfin</strong> tab's path prefixes (the same ones used to tell Jellyfin about changes), and otherwise using the path mappings above.</li>
+                        <li>A folder scan also finds <code class="text-indigo-300">.ts</code> files, but skips any changed in the last 2 minutes, in case a recording is still in progress.</li>
                     </ul>
                 </div>
                 <div id="help-panel-rescan" role="tabpanel" aria-labelledby="help-tab-rescan" class="help-panel hidden space-y-4 text-sm text-slate-300">
@@ -1359,6 +1393,40 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             document.getElementById('cfg-wh-url').value = token
                 ? `${base}/api/webhook/arr?token=${encodeURIComponent(token)}`
                 : 'Set a token to enable the webhook';
+            const recUrl = `${base}/api/webhook/recording`;
+            document.getElementById('cfg-rec-url').value = token ? recUrl : 'Set a token to enable the webhook';
+            document.getElementById('cfg-rec-script').value = token ? recordingScript(recUrl, token) : 'Set a webhook token above to get the script.';
+        }
+        function shQuote(text) { return "'" + String(text).replace(/'/g, "'\\''") + "'"; }
+        function recordingScript(url, token) {
+            return [
+                '#!/bin/sh',
+                '# Queue a finished Jellyfin Live TV recording in Transcoder Pipeline.',
+                '# Jellyfin: Dashboard > Live TV > Recording Post Processing',
+                '#   Post-processing application: the path of this file',
+                '#   Arguments: "{path}"',
+                'URL=' + shQuote(url),
+                'TOKEN=' + shQuote(token),
+                'LOG="${TMPDIR:-/tmp}/transcoder-recording-hook.log"',
+                '[ -n "$1" ] || exit 0',
+                '{',
+                '  echo "$(date \'+%F %T\') queue: $1"',
+                '  curl -sS -m 15 -H "X-Webhook-Token: $TOKEN" --data-urlencode "path=$1" "$URL"',
+                '  echo',
+                '} >> "$LOG" 2>&1',
+                'exit 0',
+                ''
+            ].join('\n');
+        }
+        function copyRecordingScript() {
+            const box = document.getElementById('cfg-rec-script'), btn = document.getElementById('btn-copy-rec-script');
+            const done = () => { const old = btn.innerHTML; btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>Copied'; setTimeout(() => { btn.innerHTML = old; }, 1500); };
+            box.focus(); box.select();
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(box.value).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) {} });
+            } else {
+                try { if (document.execCommand('copy')) done(); } catch (e) {}
+            }
         }
         function generateWebhookToken() {
             const bytes = new Uint8Array(18);
@@ -1948,6 +2016,15 @@ def background_scan_worker(path):
                         add_scan_log(f"Filtered out: {file} ({format_size(size_bytes)}) below threshold.", level='warning')
                         continue
 
+                    if ext.endswith('.ts'):
+                        try:
+                            age = time.time() - os.path.getmtime(full_path)
+                        except OSError:
+                            age = None
+                        if age is not None and age < TS_RECENT_SECONDS:
+                            add_scan_log(f"Skipped {file}: changed in the last {TS_RECENT_SECONDS // 60} minutes, so it may still be recording. Scan again once it has finished.", level='warning')
+                            continue
+
                     if ext.endswith('.mp4'):
                         add_scan_log(f"Checking MP4 compliance: {file}...", level='info')
                         if check_mp4_compliance(full_path):
@@ -2260,8 +2337,8 @@ def extract_arr_file_paths(data):
     return list(dict.fromkeys(found))
 
 
-@app.route('/api/webhook/arr', methods=['POST'])
-def arr_webhook():
+def webhook_auth_error():
+    """None if the request carries the right webhook token, otherwise a (response, status) to return."""
     token = (CONFIG.get("webhook_token") or "").strip()
     if not token:
         return jsonify({"status": "error", "message": "Webhook is disabled. Set a webhook token in Settings."}), 403
@@ -2271,6 +2348,76 @@ def arr_webhook():
         supplied = request.authorization.password
     if not hmac.compare_digest(supplied.encode('utf-8'), token.encode('utf-8')):
         return jsonify({"status": "error", "message": "Invalid token"}), 401
+    return None
+
+
+def enqueue_webhook_files(paths, label, source=None, recording=False):
+    """Add files reported by a webhook to the queue and start the queue if it is idle.
+    paths are already translated to this app's paths. Returns (added, skipped)."""
+    added, skipped = 0, 0
+    for path in paths:
+        shown = html.escape(path)
+        name = html.escape(os.path.basename(path))
+
+        if not path.lower().endswith(VIDEO_EXTENSIONS):
+            skipped += 1
+            add_log(f"{label}: {name} is not a supported video file. Skipped.", level='warning')
+            continue
+        if not os.path.isfile(path):
+            skipped += 1
+            add_log(f"{label}: file not found at {shown}. Check the path mappings in Settings. Skipped.", level='error')
+            continue
+        if any(j['path'] == path and j['status'] in ('Pending', 'Running') for j in JOBS):
+            skipped += 1
+            add_log(f"{label}: {name} is already in the queue. Skipped.", level='info')
+            continue
+        if path.lower().endswith('.mp4') and check_mp4_compliance(path):
+            skipped += 1
+            add_log(f"{label}: {name} is already compliant. Skipped.", level='info')
+            continue
+
+        try:
+            size_bytes = os.path.getsize(path)
+        except OSError:
+            size_bytes = 0
+        if recording and size_bytes == 0:
+            skipped += 1
+            add_log(f"{label}: {name} is empty (the recording failed?). Skipped.", level='warning')
+            continue
+        job = {
+            "filename": os.path.basename(path),
+            "path": path,
+            "size_bytes": size_bytes,
+            "size_human": format_size(size_bytes),
+            "status": "Pending",
+            "progress": 0,
+            "output_size_human": None,
+            "output_size_bytes": 0,
+            "duration_text": "-"
+        }
+        if recording:
+            job["skip_arr"] = True   # a Live TV recording belongs to no Sonarr series or Radarr movie
+        with JOBS_LOCK:
+            JOBS.append(job)
+        added += 1
+        if recording:
+            add_log(f"{label}: recording {name} added to the queue.", level='success')
+        else:
+            add_log(f"{label}: {html.escape(str(source))} imported {name}. Added to the queue.", level='success')
+
+    if added:
+        if AUTO_START_PAUSED:
+            add_log(f"{label}: the queue was stopped manually, so it was not started automatically. Press Start Queue to process the new file(s).", level='warning')
+        elif start_queue_worker():
+            add_log(f"{label}: queue started automatically.", level='success')
+    return added, skipped
+
+
+@app.route('/api/webhook/arr', methods=['POST'])
+def arr_webhook():
+    denied = webhook_auth_error()
+    if denied:
+        return denied
 
     data = request.get_json(silent=True) or {}
     event = data.get('eventType', '')
@@ -2282,53 +2429,49 @@ def arr_webhook():
     if event not in ('Download', 'ImportComplete'):
         return jsonify({"status": "ignored", "event": event})
 
-    added, skipped = 0, 0
-    for raw_path in extract_arr_file_paths(data):
-        path = map_webhook_path(raw_path)
-        shown = html.escape(path)
-        name = html.escape(os.path.basename(path))
+    paths = [map_webhook_path(p) for p in extract_arr_file_paths(data)]
+    added, skipped = enqueue_webhook_files(paths, "Webhook", source=source)
+    return jsonify({"status": "ok", "added": added, "skipped": skipped})
 
-        if not path.lower().endswith(VIDEO_EXTENSIONS):
-            skipped += 1
-            add_log(f"Webhook: {name} is not a supported video file. Skipped.", level='warning')
-            continue
-        if not os.path.isfile(path):
-            skipped += 1
-            add_log(f"Webhook: file not found at {shown}. Check the path mappings in Settings. Skipped.", level='error')
-            continue
-        if any(j['path'] == path and j['status'] in ('Pending', 'Running') for j in JOBS):
-            skipped += 1
-            add_log(f"Webhook: {name} is already in the queue. Skipped.", level='info')
-            continue
-        if path.lower().endswith('.mp4') and check_mp4_compliance(path):
-            skipped += 1
-            add_log(f"Webhook: {name} is already compliant. Skipped.", level='info')
-            continue
 
-        try:
-            size_bytes = os.path.getsize(path)
-        except OSError:
-            size_bytes = 0
-        JOBS.append({
-            "filename": os.path.basename(path),
-            "path": path,
-            "size_bytes": size_bytes,
-            "size_human": format_size(size_bytes),
-            "status": "Pending",
-            "progress": 0,
-            "output_size_human": None,
-            "output_size_bytes": 0,
-            "duration_text": "-"
-        })
-        added += 1
-        add_log(f"Webhook: {html.escape(str(source))} imported {name}. Added to the queue.", level='success')
+def unmap_jellyfin_path(path):
+    """Translate a path as Jellyfin sees it into the path this app sees: the reverse of the prefix mapping
+    on the Jellyfin tab. Returns the path unchanged if no mapping applies."""
+    src = (CONFIG.get("jellyfin_path_from") or "").strip().rstrip('/')
+    dst = (CONFIG.get("jellyfin_path_to") or "").strip().rstrip('/')
+    if src and dst:
+        norm = path.replace('\\', '/')
+        if norm == dst or norm.startswith(dst + '/'):
+            return src + norm[len(dst):]
+    return path
 
-    if added:
-        if AUTO_START_PAUSED:
-            add_log("Webhook: the queue was stopped manually, so it was not started automatically. Press Start Queue to process the new file(s).", level='warning')
-        elif start_queue_worker():
-            add_log("Webhook: queue started automatically.", level='success')
 
+@app.route('/api/webhook/recording', methods=['POST'])
+def recording_webhook():
+    """Queue a finished Jellyfin Live TV recording. Called by the post-processing script in Jellyfin with
+    the recording's path (form field, query string or JSON 'path'), using the same token as the Sonarr/Radarr
+    webhook. The path is the one Jellyfin sees: the Jellyfin tab's path prefixes are applied backwards, then
+    the webhook path mappings."""
+    denied = webhook_auth_error()
+    if denied:
+        return denied
+
+    data = request.get_json(silent=True)
+    raw = list(request.values.getlist('path'))
+    if isinstance(data, dict):
+        extra = data.get('paths') if isinstance(data.get('paths'), list) else [data.get('path')]
+        raw += [p for p in extra if isinstance(p, str)]
+    raw = [p.strip() for p in raw if p and p.strip()]
+    if not raw:
+        return jsonify({"status": "error", "message": "No path given. Send the recording's path as 'path'."}), 400
+
+    paths = []
+    for p in raw:
+        mapped = unmap_jellyfin_path(p)
+        if mapped == p:
+            mapped = map_webhook_path(p)
+        paths.append(mapped)
+    added, skipped = enqueue_webhook_files(paths, "Live TV", recording=True)
     return jsonify({"status": "ok", "added": added, "skipped": skipped})
 
 
@@ -2929,7 +3072,8 @@ def worker_thread():
 
                     notify_jellyfin(jf_updates)
                     request_subtitles(arr_paths)
-                    notify_arr(arr_paths)
+                    if not job.get('skip_arr'):
+                        notify_arr(arr_paths)
                 else:
                     job['status'] = 'Failed'
                     job['progress'] = 0

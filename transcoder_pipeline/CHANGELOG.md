@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.15.0
+
+- **Jellyfin Live TV recordings:** a new webhook, `/api/webhook/recording`, adds a finished recording to the queue. Settings > Jellyfin shows a ready-made post-processing script (with your token and address filled in) to use in Jellyfin under Dashboard > Live TV > Recording Post Processing. It uses the same webhook token as Sonarr/Radarr (set on the Sonarr & Radarr tab).
+- `.ts` files (what Jellyfin records) are now converted too, and found by folder scans. A scan skips a `.ts` that changed in the last 2 minutes, in case it is still being recorded.
+- The path Jellyfin sends is translated with the Jellyfin tab's path prefixes, then the webhook path mappings.
+- Converted recordings are reported to Jellyfin and sent for subtitles as usual. Sonarr and Radarr are not asked to rescan them.
+- Empty recordings are skipped. The Help window's Webhook tab describes the new setup.
+- The blank script is also in the repository as `scripts/jellyfin-recording-hook.sh`.
+
 ## 2.14.0
 
 - New **Subtitles** tab in Settings: after a file has been transcoded and verified, and the app has told Jellyfin about it, the app can ask the Whisper Subs plugin in Jellyfin (version 4.18.0.127 or newer) to generate subtitles for it. It uses the Jellyfin address, API key and path prefixes from the Jellyfin tab.

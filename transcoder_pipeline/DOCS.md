@@ -147,6 +147,39 @@ generate subtitles for it. It uses the Jellyfin address and API key from the Jel
 - Titles that already have subtitles are left alone unless you tick *Replace existing subtitles*.
 - Each request is shown in the console; the plugin's own Log tab shows what it did with it.
 
+## 9. Jellyfin Live TV recordings (optional)
+
+Jellyfin can run a script each time a Live TV recording finishes. The script below tells this app
+about the recording, so it is queued, converted from `.ts` to MP4, and Jellyfin is told about the new
+file (and subtitles are requested, if you have switched that on). Recordings are not sent to Sonarr or
+Radarr.
+
+1. In **Settings > Sonarr & Radarr**, press **Generate** under Webhook if you have no token yet, then
+   save. The same token is used for recordings.
+2. In **Settings > Jellyfin**, under **Jellyfin Live TV recordings**, copy the script. It already contains your token and the
+   address of this app. Use your Home Assistant's local address (for example `192.168.1.10`), not the
+   Home Assistant web address. A blank copy is in the repository as
+   [`scripts/jellyfin-recording-hook.sh`](../scripts/jellyfin-recording-hook.sh).
+3. Save it as a file on the machine that runs Jellyfin (inside a folder Jellyfin can see, if it runs in
+   Docker, for example its config folder) and make it executable: `chmod +x queue-recording.sh`.
+   The script needs `curl`.
+4. In Jellyfin go to **Dashboard > Live TV > Recording Post Processing**. Set **Post-processing
+   application** to the script, and leave **Post-processor command line arguments** as `"{path}"`.
+5. Jellyfin passes the recording's path as *it* sees it. The app first translates it using the
+   **Jellyfin** tab's path prefixes (the same ones it uses to tell Jellyfin about changes), and
+   otherwise using the path mappings from section 5 above.
+
+Notes:
+
+- Jellyfin does not show a post-processing script's output in its own logs, so the script appends to
+  `transcoder-recording-hook.log` in the temporary folder of the machine running Jellyfin. Each recording
+  that is queued also appears in the app's console.
+- A folder scan now also finds `.ts` files, but skips any that changed in the last 2 minutes, in case
+  a recording is still in progress.
+- Video is converted as it is: **interlaced** recordings (576i, 1080i) are not deinterlaced, and the
+  MP4 is not marked as interlaced. Check a recording or two before relying on this for such channels,
+  because the original `.ts` is removed once the MP4 is verified.
+
 ## Good to know
 
 - **CPU load:** transcoding runs on the Home Assistant machine. The app runs at a lowered priority
